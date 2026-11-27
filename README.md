@@ -33,11 +33,14 @@ dunk --unstaged             # only unstaged changes
 dunk HEAD~3                 # a revision, read-only
 dunk main..feature          # a range, read-only
 dunk main feature           # two revisions, read-only
+dunk --commit HEAD~2        # the changes made by one commit, read-only
 dunk -- src/ '*.rs'         # limit the diff to these pathspecs
 dunk -C ../other-repo       # run as if started in another directory
 ```
 
 With no revision, the file list has two sections, unstaged and staged. A file with both kinds of change appears in both, and each entry shows only its own section's diff. With a revision or range the diff is read-only, so the staging keys only show a "read-only: revision" notice.
+
+A revision on its own, such as `dunk HEAD~3`, compares that commit with your working tree. To see only what one commit changed, use `--commit`. It takes anything that names a single commit, such as a hash, tag or branch, and refuses ranges. A merge commit is compared with its first parent, so you see everything the merge brought in. The first commit of a repository shows every file as added. A header row shows the commit's short hash, subject, author and author date. dunk looks the commit up once at startup, so the view stays on it even if the branch moves. The view is read-only, and `-- PATH` still limits it.
 
 ### Options
 
@@ -45,6 +48,7 @@ With no revision, the file list has two sections, unstaged and staged. A file wi
 | --- | --- |
 | `--staged` | Show only staged changes. Conflicts with a revision. |
 | `--unstaged` | Show only unstaged changes. Conflicts with a revision. |
+| `--commit REV` | Show the changes made by one commit. Conflicts with a revision, `--staged` and `--unstaged`. |
 | `--layout unified\|split` | One column, or old and new side by side. |
 | `--border plain\|rounded` | Corner style of the pane borders. |
 | `--theme NAME` | Syntax highlighting theme. An unknown name is an error. |
@@ -149,6 +153,11 @@ The `[highlights]` table restyles parts of the screen. Group names are CamelCase
 | `Visual` | Selected lines in visual mode |
 | `ChordPopup` | Added to `Border` and `Normal` on the box that lists a chord's follow-up keys |
 | `ChordKey` | The key letters in that box, bold by default |
+| `CommitHash` | The hash in the commit header, bold yellow by default |
+| `CommitSubject` | The subject in the commit header, unstyled by default |
+| `CommitAuthor` | The author in the commit header, cyan by default |
+| `CommitDate` | The date in the commit header, green by default |
+| `CommitMerge` | The merge label in the commit header, magenta by default |
 
 Each group takes `fg`, `bg`, `bold`, `italic`, `underline` and `reverse`. A color is an ANSI name such as `"bright-red"`, a palette index such as `42`, or `"#rrggbb"`.
 
@@ -179,6 +188,11 @@ ModeVisual = { fg = "#1e1e2e", bg = "#cba6f7", bold = true }
 ModeRestore = { fg = "#1e1e2e", bg = "#f38ba8", bold = true }
 DiffHunkBar = { fg = "#cdd6f4" }
 DiffHunkBarStaged = { fg = "#89b4fa" }
+CommitHash = { fg = "#f9e2af", bold = true }
+CommitSubject = { fg = "#cdd6f4" }
+CommitAuthor = { fg = "#89dceb" }
+CommitDate = { fg = "#a6e3a1" }
+CommitMerge = { fg = "#cba6f7" }
 
 DiffAdd = { bg = "#394545" }
 DiffDelete = { bg = "#493446" }

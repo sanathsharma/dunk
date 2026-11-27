@@ -32,6 +32,8 @@ pub enum Scope {
 pub struct Args {
   pub directory: Option<PathBuf>,
   pub revisions: Vec<String>,
+  /// The single commit whose own changes to show.
+  pub commit: Option<String>,
   pub paths: Vec<String>,
   pub scope: Scope,
   pub layout: Option<Layout>,
@@ -85,6 +87,13 @@ fn selection_args(cmd: Command) -> Command {
         .help("Show only unstaged changes")
         .action(ArgAction::SetTrue)
         .conflicts_with("revisions"),
+    )
+    .arg(
+      Arg::new("commit")
+        .long("commit")
+        .help("Show the changes made by one commit")
+        .value_name("REV")
+        .conflicts_with_all(["staged", "unstaged", "revisions"]),
     )
 }
 
@@ -198,6 +207,7 @@ fn from_matches(m: &ArgMatches) -> Args {
   Args {
     directory: m.get_one::<String>("directory").map(PathBuf::from),
     revisions: many("revisions"),
+    commit: m.get_one::<String>("commit").cloned(),
     paths: many("paths"),
     scope,
     layout,
@@ -253,6 +263,27 @@ mod tests {
         .try_get_matches_from(["dunk", "--staged", "HEAD"])
         .is_err()
     );
+  }
+
+  #[test]
+  fn commit_takes_one_value_and_allows_paths() {
+    let a = parse_from(&["dunk", "--commit", "HEAD~2", "--", "src/"]);
+    assert_eq!(a.commit.as_deref(), Some("HEAD~2"));
+    assert!(a.revisions.is_empty());
+    assert_eq!(a.paths, ["src/"]);
+  }
+
+  #[test]
+  fn commit_needs_a_value_and_conflicts_with_other_selections() {
+    for argv in [
+      &["dunk", "--commit"][..],
+      &["dunk", "--commit", "HEAD", "--staged"],
+      &["dunk", "--commit", "HEAD", "--unstaged"],
+      &["dunk", "--commit", "HEAD", "main"],
+      &["dunk", "main", "--commit", "HEAD"],
+    ] {
+      assert!(command().try_get_matches_from(argv).is_err(), "{argv:?}");
+    }
   }
 
   #[test]

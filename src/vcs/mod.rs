@@ -89,6 +89,28 @@ pub struct DiffRequest {
   pub context: Option<u32>,
 }
 
+/// One commit and what its changes are measured against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+  pub hash: String,
+  pub short_hash: String,
+  /// The first parent, or the empty tree for a root commit.
+  pub base: String,
+  pub subject: String,
+  pub author: String,
+  /// The author date as `YYYY-MM-DD`.
+  pub date: String,
+  /// Whether the commit has more than one parent.
+  pub merge: bool,
+}
+
+impl Commit {
+  /// The two sides that select this commit's own changes.
+  pub fn revisions(&self) -> Vec<String> {
+    vec![self.base.clone(), self.hash.clone()]
+  }
+}
+
 /// Names one version of a file by a hash of its contents, so its highlighting
 /// can be reused wherever the same bytes show up, such as a working-tree file
 /// that is then staged.

@@ -25,6 +25,11 @@ pub struct Palette {
   pub visual: Style,
   pub chord_popup: Style,
   pub chord_key: Style,
+  pub commit_hash: Style,
+  pub commit_subject: Style,
+  pub commit_author: Style,
+  pub commit_date: Style,
+  pub commit_merge: Style,
 }
 
 impl Default for Palette {
@@ -56,6 +61,11 @@ impl Default for Palette {
       visual: Style::new().bg(Color::Blue),
       chord_popup: Style::new(),
       chord_key: Style::new().add_modifier(Modifier::BOLD),
+      commit_hash: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+      commit_subject: Style::new(),
+      commit_author: Style::new().fg(Color::Cyan),
+      commit_date: Style::new().fg(Color::Green),
+      commit_merge: Style::new().fg(Color::Magenta),
     }
   }
 }
@@ -105,6 +115,16 @@ pub struct Highlights {
   chord_popup: Option<Spec>,
   #[serde(rename = "ChordKey")]
   chord_key: Option<Spec>,
+  #[serde(rename = "CommitHash")]
+  commit_hash: Option<Spec>,
+  #[serde(rename = "CommitSubject")]
+  commit_subject: Option<Spec>,
+  #[serde(rename = "CommitAuthor")]
+  commit_author: Option<Spec>,
+  #[serde(rename = "CommitDate")]
+  commit_date: Option<Spec>,
+  #[serde(rename = "CommitMerge")]
+  commit_merge: Option<Spec>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -269,6 +289,19 @@ impl Highlights {
       ("Visual", &self.visual, &mut palette.visual),
       ("ChordPopup", &self.chord_popup, &mut palette.chord_popup),
       ("ChordKey", &self.chord_key, &mut palette.chord_key),
+      ("CommitHash", &self.commit_hash, &mut palette.commit_hash),
+      (
+        "CommitSubject",
+        &self.commit_subject,
+        &mut palette.commit_subject,
+      ),
+      (
+        "CommitAuthor",
+        &self.commit_author,
+        &mut palette.commit_author,
+      ),
+      ("CommitDate", &self.commit_date, &mut palette.commit_date),
+      ("CommitMerge", &self.commit_merge, &mut palette.commit_merge),
     ];
     for (name, spec, slot) in groups {
       if let Some(spec) = spec {
@@ -365,6 +398,11 @@ mod tests {
       "Visual",
       "ChordPopup",
       "ChordKey",
+      "CommitHash",
+      "CommitSubject",
+      "CommitAuthor",
+      "CommitDate",
+      "CommitMerge",
     ] {
       assert!(err.contains(group), "{group} missing from {err}");
     }

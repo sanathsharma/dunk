@@ -6,7 +6,7 @@ use crate::highlight::{FileHighlight, Styled};
 use crate::palette::Palette;
 use crate::restore::{Loss, Prompt};
 use crate::split::pairs;
-use crate::vcs::Kind;
+use crate::vcs::{Commit, Kind};
 use crate::words::changed_words;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -89,8 +89,16 @@ const VERSION_LABEL: &str = concat!(" dunk v", env!("CARGO_PKG_VERSION"), " ");
 pub fn render(frame: &mut Frame, app: &mut App) {
   let area = frame.area();
   frame.buffer_mut().set_style(area, app.palette.normal);
-  let [main, footer] =
-    Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+  let [header, main, footer] = Layout::vertical([
+    Constraint::Length(u16::from(app.commit.is_some())),
+    Constraint::Min(1),
+    Constraint::Length(1),
+  ])
+  .areas(area);
+  if let Some(commit) = &app.commit {
+    let line = header_line(commit, &app.palette, usize::from(header.width));
+    frame.render_widget(Paragraph::new(line), header);
+  }
   let [left, right] = Layout::horizontal([
     Constraint::Fill(1),
     Constraint::Length(VERSION_LABEL.len() as u16),
@@ -288,6 +296,53 @@ fn render_prompt(frame: &mut Frame, area: Rect, app: &App) {
     Paragraph::new(lines).block(block).style(app.palette.normal),
     popup,
   );
+}
+
+/// The commit's short hash, subject, author and date. The subject gives up
+/// room first, so the rest stays in view on a narrow screen.
+fn header_line(commit: &Commit, palette: &Palette, width: usize) -> Line<'static> {
+  let hash = Span::styled(format!(" {}", commit.short_hash), palette.commit_hash);
+  let author = Span::styled(sanitize(commit.author.as_bytes()), palette.commit_author);
+  let date = Span::styled(commit.date.clone(), palette.commit_date);
+  let merge = commit
+    .merge
+    .then(|| Span::styled("merge, against first parent", palette.commit_merge));
+  let gap = || Span::raw("  ");
+  let mut rest = vec![gap(), author, gap(), date];
+  if let Some(merge) = merge {
+    rest.extend([gap(), merge]);
+  }
+  let taken = rest
+    .iter()
+    .chain([&hash, &gap()])
+    .fold(0, |sum: usize, span| sum.saturating_add(span.width()));
+  let subject = truncate(
+    &sanitize(commit.subject.as_bytes()),
+    width.saturating_sub(taken),
+  );
+  let mut spans = vec![hash, gap(), Span::styled(subject, palette.commit_subject)];
+  spans.extend(rest);
+  Line::from(spans)
+}
+
+/// `text` cut to at most `width` columns, ending in `…` when cut.
+fn truncate(text: &str, width: usize) -> String {
+  if Span::raw(text).width() <= width {
+    return text.to_string();
+  }
+  if width == 0 {
+    return String::new();
+  }
+  let mut out = String::new();
+  for c in text.chars() {
+    out.push(c);
+    if Span::raw(out.as_str()).width() >= width {
+      out.pop();
+      break;
+    }
+  }
+  out.push('…');
+  out
 }
 
 /// The mode at the left, then the notice or the key help.
@@ -1819,6 +1874,93 @@ diff --git a/a.rs b/a.rs
     assert_eq!(sanitize(b"x\x1b[31m"), "x\u{FFFD}[31m");
     assert_eq!(sanitize(b"\xff"), "\u{FFFD}");
   }
+
+  fn commit_view(mut app: App, merge: bool) -> App {
+    app.commit = Some(Commit {
+      hash: "64413f104ab2".into(),
+      short_hash: "64413f1".into(),
+      base: "3e0485a".into(),
+      subject: "fix(ui): draw the help menu over every screen".into(),
+      author: "Ada".into(),
+      date: "2026-11-20".into(),
+      merge,
+    });
+    app
+  }
+
+  #[test]
+  fn the_commit_header_is_the_top_row() {
+    let (_, rows) = draw(&mut commit_view(app_with(DIFF), false), 100, 14);
+    let (y, row) = row_with(&rows, "64413f1");
+    // The first line of the backend's output is the top of the screen.
+    assert_eq!(y, 0, "{rows:#?}");
+    assert!(
+      row.contains("64413f1  fix(ui): draw the help menu over every screen  Ada  2026-11-20"),
+      "{row}"
+    );
+    assert!(!row.contains("merge"), "{row}");
+  }
+
+  #[test]
+  fn each_part_of_the_commit_header_takes_its_own_highlight_group() {
+    let mut app = commit_view(app_with(DIFF), true);
+    let colors = [1, 2, 3, 4, 5].map(|n| Color::Rgb(n, n, n));
+    let fg = |n: usize| Style::new().fg(colors[n]);
+    app.palette.commit_hash = fg(0);
+    app.palette.commit_subject = fg(1);
+    app.palette.commit_author = fg(2);
+    app.palette.commit_date = fg(3);
+    app.palette.commit_merge = fg(4);
+    let (terminal, rows) = draw(&mut app, 120, 14);
+    let parts = ["64413f1", "fix(ui)", "Ada", "2026-11-20", "merge,"];
+    for (part, color) in parts.into_iter().zip(colors) {
+      let x = col_of(&rows[0], part);
+      // The backend's text output puts a quote before each row.
+      let cell = &terminal.backend().buffer()[(x - 1, 0)];
+      assert_eq!(cell.fg, color, "{part} in {}", rows[0]);
+    }
+  }
+
+  #[test]
+  fn there_is_no_header_without_a_commit() {
+    let (_, rows) = draw(&mut app_with(DIFF), 100, 14);
+    let (_, top) = row_with(&rows, "┌");
+    assert_eq!(top, &rows[0], "{rows:#?}");
+  }
+
+  #[test]
+  fn a_narrow_header_cuts_the_subject_and_keeps_the_author_and_date() {
+    let (_, rows) = draw(&mut commit_view(app_with(DIFF), false), 44, 14);
+    assert!(rows[0].contains("fix(ui): draw"), "{rows:#?}");
+    assert!(rows[0].contains("…  Ada  2026-11-20"), "{rows:#?}");
+  }
+
+  #[test]
+  fn the_header_of_a_merge_says_what_it_compares_with() {
+    let (_, rows) = draw(&mut commit_view(app_with(DIFF), true), 120, 14);
+    assert!(
+      rows[0].contains("2026-11-20  merge, against first parent"),
+      "{rows:#?}"
+    );
+  }
+
+  #[test]
+  fn the_header_stays_when_the_commit_has_no_files() {
+    let mut app = App::default();
+    app.on_loaded(Ok(Vec::new()));
+    let (_, rows) = draw(&mut commit_view(app, false), 100, 14);
+    assert!(rows[0].contains("64413f1"), "{rows:#?}");
+    row_with(&rows, "No changes");
+  }
+
+  #[test]
+  fn truncate_counts_columns_not_characters() {
+    assert_eq!(truncate("abcdef", 6), "abcdef");
+    assert_eq!(truncate("abcdef", 4), "abc…");
+    assert_eq!(truncate("漢字漢字", 4), "漢…");
+    assert_eq!(truncate("abc", 0), "");
+  }
+
   fn press_r_at(app: &mut App, ago: Duration) {
     let at = Instant::now().checked_sub(ago).unwrap();
     let key = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE);

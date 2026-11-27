@@ -5,7 +5,7 @@ A terminal tool for reviewing changes before they are committed.
 ## Language
 
 **Changeset**:
-The set of file changes dunk displays. With no revision it is the working tree's staged, unstaged and untracked changes together. With a revision or range it is that diff, read-only.
+The set of file changes dunk displays. With no revision it is the working tree's staged, unstaged and untracked changes together. With a revision or range it is that diff, read-only. A commit view's changeset is what one commit changed compared with its first parent, or with the empty tree for a root commit, also read-only.
 _Avoid_: patch, diff (for the whole set)
 
 **Scope**:
@@ -13,6 +13,13 @@ Which part of the working tree a changeset covers: all, staged only or unstaged 
 
 **Revision**:
 A git commit-ish or range the user names to select a changeset, such as `HEAD~3` or `main..feature`.
+
+**Commit view**:
+The changeset of a single commit, chosen with `--commit`. It differs from naming that commit as a revision, which compares it with the working tree.
+
+**Commit header**:
+The row at the top of a commit view with the commit's short hash, subject, author and author date. It also says when the commit is a merge. It stays when the changeset is empty.
+_Avoid_: title bar, hunk header (for this row)
 
 **Layout**:
 How a diff is drawn: unified (one column) or split (old and new side by side).

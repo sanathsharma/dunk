@@ -1,4 +1,4 @@
-use super::{DiffRequest, Error, Kind, Sides, Target, Vcs, VersionId};
+use super::{Commit, DiffRequest, Error, Kind, Sides, Target, Vcs, VersionId};
 use crate::args::Scope;
 use crate::diff::{FileDiff, FileStatus, Section, parse};
 use std::collections::{BTreeSet, HashSet};
@@ -79,8 +79,53 @@ impl Git {
     if probe.status.success() {
       return Ok("HEAD".into());
     }
+    self.empty_tree()
+  }
+
+  fn empty_tree(&self) -> Result<String, Error> {
     let empty = self.run(["hash-object", "-t", "tree", "/dev/null"])?;
     Ok(String::from_utf8_lossy(&empty).trim().to_string())
+  }
+
+  /// Looks up the one commit that `rev` names.
+  pub fn commit(&self, rev: &str) -> Result<Commit, Error> {
+    let invalid = || Error::Git(format!("not a single commit: {rev}"));
+    let spec = format!("{rev}^{{commit}}");
+    let out = Self::command(
+      &self.dir,
+      ["rev-parse", "--verify", "-q", "--end-of-options", &spec],
+    )?;
+    let hash = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    // `^rev` verifies too, but it names what to leave out of a range.
+    if !out.status.success() || hash.starts_with('^') {
+      return Err(invalid());
+    }
+    let shown = self.run([
+      "show",
+      "--no-patch",
+      "--no-show-signature",
+      "--format=%h%x00%P%x00%an%x00%as%x00%s",
+      &hash,
+    ])?;
+    let shown = String::from_utf8_lossy(&shown);
+    let fields: Vec<&str> = shown.trim_end_matches('\n').split('\0').collect();
+    let [short_hash, parents, author, date, subject] = fields.as_slice() else {
+      return Err(Error::Parse(format!("commit details of {rev}")));
+    };
+    let mut parents = parents.split_whitespace();
+    let base = match parents.next() {
+      Some(parent) => parent.to_string(),
+      None => self.empty_tree()?,
+    };
+    Ok(Commit {
+      hash,
+      short_hash: (*short_hash).to_string(),
+      base,
+      subject: (*subject).to_string(),
+      author: (*author).to_string(),
+      date: (*date).to_string(),
+      merge: parents.next().is_some(),
+    })
   }
 
   /// Reads a file from a commit, the index or the working tree, with an ID
@@ -874,6 +919,118 @@ mod tests {
       ["a.txt", "b.txt"]
     );
     assert!(git.diff(&req(&["HEAD", "HEAD"])).unwrap().is_empty());
+  }
+
+  /// The paths a view of the commit `rev` lists.
+  fn commit_paths(git: &Git, rev: &str) -> Vec<String> {
+    let request = DiffRequest {
+      revisions: git.commit(rev).unwrap().revisions(),
+      ..Default::default()
+    };
+    paths(&git.changeset(&request).unwrap())
+  }
+
+  #[test]
+  fn a_commit_shows_only_its_own_changes() {
+    let tmp = repo();
+    let d = tmp.path();
+    write(d, "a.txt", "1\n");
+    commit_all(d, "one");
+    write(d, "b.txt", "b\n");
+    commit_all(d, "add b");
+    write(d, "c.txt", "c\n");
+    commit_all(d, "three");
+    write(d, "a.txt", "dirty\n");
+    write(d, "untracked.txt", "u\n");
+
+    let git = Git::new(d);
+    let commit = git.commit("HEAD~1").unwrap();
+    assert_eq!(commit.subject, "add b");
+    assert_eq!(commit.author, "t");
+    assert_eq!(commit.date.len(), "2026-01-01".len());
+    assert!(commit.hash.starts_with(&commit.short_hash));
+    assert!(!commit.merge);
+    assert_eq!(commit_paths(&git, "HEAD~1"), ["b.txt"]);
+  }
+
+  #[test]
+  fn a_root_commit_is_compared_with_the_empty_tree() {
+    let tmp = repo();
+    let d = tmp.path();
+    write(d, "a.txt", "1\n");
+    commit_all(d, "one");
+    write(d, "b.txt", "b\n");
+    commit_all(d, "two");
+    write(d, "a.txt", "dirty\n");
+
+    let git = Git::new(d);
+    let request = DiffRequest {
+      revisions: git.commit("HEAD~1").unwrap().revisions(),
+      ..Default::default()
+    };
+    let files = git.changeset(&request).unwrap();
+    assert_eq!(paths(&files), ["a.txt"]);
+    assert_eq!(files[0].status, FileStatus::Added);
+    let sides = git.sides(&request, &files[0]);
+    assert_eq!(sides.old, None);
+    assert_eq!(sides.new.as_deref(), Some(&b"1\n"[..]));
+  }
+
+  #[test]
+  fn a_merge_commit_is_compared_with_its_first_parent() {
+    let tmp = repo();
+    let d = tmp.path();
+    write(d, "a.txt", "1\n");
+    commit_all(d, "one");
+    git(d, &["checkout", "-q", "-b", "side"]);
+    write(d, "side.txt", "s\n");
+    commit_all(d, "side");
+    git(d, &["checkout", "-q", "main"]);
+    write(d, "main.txt", "m\n");
+    commit_all(d, "main");
+    git(d, &["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+
+    let git = Git::new(d);
+    assert!(git.commit("HEAD").unwrap().merge);
+    assert_eq!(commit_paths(&git, "HEAD"), ["side.txt"]);
+  }
+
+  #[test]
+  fn an_annotated_tag_names_its_commit() {
+    let tmp = repo();
+    let d = tmp.path();
+    write(d, "a.txt", "1\n");
+    commit_all(d, "one");
+    git(d, &["tag", "-a", "v1", "-m", "tag message"]);
+
+    let git = Git::new(d);
+    assert_eq!(git.commit("v1").unwrap(), git.commit("HEAD").unwrap());
+  }
+
+  #[test]
+  fn anything_but_one_commit_is_refused() {
+    let tmp = repo();
+    let d = tmp.path();
+    write(d, "a.txt", "1\n");
+    commit_all(d, "one");
+    write(d, "a.txt", "2\n");
+    commit_all(d, "two");
+
+    let git = Git::new(d);
+    for rev in [
+      "HEAD~1..HEAD",
+      "HEAD~1...HEAD",
+      "HEAD^!",
+      "^HEAD",
+      "HEAD:a.txt",
+      "HEAD^{tree}",
+      "--output=pwned",
+      "nope",
+      "",
+    ] {
+      let err = git.commit(rev).unwrap_err().to_string();
+      assert_eq!(err, format!("not a single commit: {rev}"));
+    }
   }
 
   #[test]

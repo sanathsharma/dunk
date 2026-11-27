@@ -11,7 +11,7 @@ use crate::restore::{self, Prompt};
 use crate::split;
 use crate::staging::{self, Follow, IndexRequest, Refusal};
 use crate::ui;
-use crate::vcs::{self, DiffRequest, Sides, Vcs};
+use crate::vcs::{self, Commit, DiffRequest, Sides, Vcs};
 use crate::watch::Watch;
 use crate::words::FileWords;
 use ratatui::DefaultTerminal;
@@ -118,6 +118,8 @@ impl Mode {
 }
 
 pub struct App {
+  /// The commit being viewed, shown in a header row.
+  pub commit: Option<Commit>,
   pub mode: Mode,
   /// Whether the help menu covers the diff. It takes every key until closed.
   pub help: bool,
@@ -183,6 +185,7 @@ pub struct App {
 impl Default for App {
   fn default() -> Self {
     Self {
+      commit: None,
       mode: Mode::Normal,
       help: false,
       prompt: None,
@@ -1325,6 +1328,7 @@ pub fn run<V: Vcs + Send + Sync + 'static>(
   terminal: &mut DefaultTerminal,
   vcs: V,
   request: &DiffRequest,
+  commit: Option<Commit>,
   settings: Settings,
   root: &Path,
 ) -> io::Result<()> {
@@ -1341,6 +1345,7 @@ pub fn run<V: Vcs + Send + Sync + 'static>(
     Arc::new(move |done| tx.send(Event::Job(done)).is_ok())
   };
   let mut app = App {
+    commit,
     layout: settings.layout,
     palette: settings.palette,
     border: settings.border,
